@@ -8,14 +8,13 @@ use crate::agents::tmux::{sanitize_session_name, TmuxClient, TmuxError};
 use crate::config::Config;
 use crate::queue::Ticket;
 
-use super::interpolation::PromptInterpolator;
 use super::llm_command::{
     apply_yolo_flags, build_docker_command, build_llm_command_with_permissions_for_tool,
     get_default_model,
 };
 use super::options::{LaunchOptions, RelaunchOptions};
 use super::prompt::{
-    generate_session_uuid, get_agent_prompt, get_template_prompt, write_command_file,
+    build_full_prompt, generate_session_uuid, write_command_file,
     write_prompt_file,
 };
 use super::SESSION_PREFIX;
@@ -127,36 +126,7 @@ pub fn launch_in_tmux_with_options(
         (default_tool, default_model)
     };
 
-    // Build the full prompt using the new interpolation engine
-    // Priority: template.prompt (new) > agent_prompt (legacy) > initial_prompt (fallback)
-    let full_prompt = if get_template_prompt(&ticket.ticket_type).is_some() {
-        // New style: use interpolation engine to combine issuetype prompt + step prompt + ticket
-        let interpolator = PromptInterpolator::new();
-        match interpolator.build_launch_prompt(config, ticket, project_path) {
-            Ok(prompt) => prompt,
-            Err(e) => {
-                tracing::warn!(
-                    error = %e,
-                    ticket = %ticket.id,
-                    "Failed to build interpolated prompt, falling back to initial prompt"
-                );
-                initial_prompt.to_string()
-            }
-        }
-    } else if let Some(agent_prompt) = get_agent_prompt(&ticket.ticket_type) {
-        // Legacy: templates with agent_prompt (FEAT, FIX, INV, SPIKE without new prompt field)
-        let ticket_path = format!("../.tickets/in-progress/{}", ticket.filename);
-        let message = format!(
-            "use the {} agent to implement the ticket at {}",
-            ticket.ticket_type.to_lowercase(),
-            ticket_path
-        );
-        // Combine prompt and message with separator
-        format!("{agent_prompt}\n---\n{message}")
-    } else {
-        // Fallback: templates without any prompt (TASK) - use original detailed prompt
-        initial_prompt.to_string()
-    };
+    let full_prompt = build_full_prompt(config, ticket, project_path, initial_prompt);
 
     // Write prompt to file (avoids newline issues with tmux send-keys)
     let prompt_file = write_prompt_file(config, &session_uuid, &full_prompt)?;
@@ -309,36 +279,7 @@ pub fn launch_in_tmux_with_relaunch_options(
             // Fresh start: generate new session UUID and prompt
             let new_uuid = generate_session_uuid();
 
-            // Build the full prompt using the new interpolation engine
-            // Priority: template.prompt (new) > agent_prompt (legacy) > initial_prompt (fallback)
-            let full_prompt = if get_template_prompt(&ticket.ticket_type).is_some() {
-                // New style: use interpolation engine
-                let interpolator = PromptInterpolator::new();
-                match interpolator.build_launch_prompt(config, ticket, project_path) {
-                    Ok(prompt) => prompt,
-                    Err(e) => {
-                        tracing::warn!(
-                            error = %e,
-                            ticket = %ticket.id,
-                            "Failed to build interpolated prompt, falling back to initial prompt"
-                        );
-                        initial_prompt.to_string()
-                    }
-                }
-            } else if let Some(agent_prompt) = get_agent_prompt(&ticket.ticket_type) {
-                // Legacy: templates with agent_prompt
-                let ticket_path = format!("../.tickets/in-progress/{}", ticket.filename);
-                let message = format!(
-                    "use the {} agent to implement the ticket at {}",
-                    ticket.ticket_type.to_lowercase(),
-                    ticket_path
-                );
-                format!("{agent_prompt}\n---\n{message}")
-            } else {
-                // Fallback: templates without any prompt
-                initial_prompt.to_string()
-            };
-
+            let full_prompt = build_full_prompt(config, ticket, project_path, initial_prompt);
             let new_prompt_file = write_prompt_file(config, &new_uuid, &full_prompt)?;
 
             // Store the session UUID in the ticket file

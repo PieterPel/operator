@@ -10,6 +10,8 @@ use crate::config::Config;
 use crate::queue::Ticket;
 use crate::templates::{schema::TemplateSchema, TemplateType};
 
+use super::interpolation::PromptInterpolator;
+
 /// Generate the initial prompt for a ticket based on its type
 pub fn generate_prompt(config: &Config, ticket: &Ticket) -> String {
     let ticket_path = config
@@ -181,6 +183,45 @@ pub fn write_command_file(
     }
 
     Ok(command_file)
+}
+
+/// Build the full agent prompt for a ticket.
+///
+/// Uses the interpolation engine (which always appends `OPERATOR_OUTPUT_INSTRUCTIONS`)
+/// for any recognised template type, so agents always receive structured completion
+/// instructions regardless of whether the template has a top-level `prompt` field.
+/// Falls back to the legacy `agent_prompt` field, then to `fallback`.
+pub fn build_full_prompt(
+    config: &Config,
+    ticket: &Ticket,
+    project_path: &str,
+    fallback: &str,
+) -> String {
+    if TemplateType::from_key(&ticket.ticket_type).is_some() {
+        let interpolator = PromptInterpolator::new();
+        match interpolator.build_launch_prompt(config, ticket, project_path) {
+            Ok(prompt) => return prompt,
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    ticket = %ticket.id,
+                    "Failed to build interpolated prompt, falling back"
+                );
+            }
+        }
+    }
+
+    if let Some(agent_prompt) = get_agent_prompt(&ticket.ticket_type) {
+        let ticket_path = format!("../.tickets/in-progress/{}", ticket.filename);
+        let message = format!(
+            "use the {} agent to implement the ticket at {}",
+            ticket.ticket_type.to_lowercase(),
+            ticket_path
+        );
+        return format!("{agent_prompt}\n---\n{message}");
+    }
+
+    fallback.to_string()
 }
 
 /// Escape a string for safe use in shell command

@@ -44,9 +44,7 @@ use self::llm_command::{
     apply_yolo_flags, build_docker_command, build_llm_command_with_permissions_for_tool,
     get_default_model,
 };
-use self::prompt::{
-    generate_session_uuid, get_agent_prompt, get_template_prompt, write_prompt_file,
-};
+use self::prompt::{build_full_prompt, generate_session_uuid, write_prompt_file};
 
 /// Session name prefix for operator-managed tmux sessions
 pub const SESSION_PREFIX: &str = "op-";
@@ -813,32 +811,8 @@ impl Launcher {
         };
 
         // Build the full prompt using the interpolation engine
-        let initial_prompt = generate_prompt(&self.config, &ticket);
-        let initial_prompt = apply_prompt_wrapping(initial_prompt, &options);
-        let full_prompt = if get_template_prompt(&ticket.ticket_type).is_some() {
-            let interpolator = PromptInterpolator::new();
-            match interpolator.build_launch_prompt(&self.config, &ticket, &working_dir_str) {
-                Ok(prompt) => prompt,
-                Err(e) => {
-                    tracing::warn!(
-                        error = %e,
-                        ticket = %ticket.id,
-                        "Failed to build interpolated prompt, falling back to initial prompt"
-                    );
-                    initial_prompt
-                }
-            }
-        } else if let Some(agent_prompt) = get_agent_prompt(&ticket.ticket_type) {
-            let ticket_path = format!("../.tickets/in-progress/{}", ticket.filename);
-            let message = format!(
-                "use the {} agent to implement the ticket at {}",
-                ticket.ticket_type.to_lowercase(),
-                ticket_path
-            );
-            format!("{agent_prompt}\n---\n{message}")
-        } else {
-            initial_prompt
-        };
+        let initial_prompt = apply_prompt_wrapping(generate_prompt(&self.config, &ticket), &options);
+        let full_prompt = build_full_prompt(&self.config, &ticket, &working_dir_str, &initial_prompt);
 
         // Write prompt to file
         let prompt_file = write_prompt_file(&self.config, &session_uuid, &full_prompt)?;
@@ -1046,33 +1020,8 @@ impl Launcher {
             (default_tool, default_model)
         };
 
-        // Build the full prompt using the interpolation engine
-        let initial_prompt = generate_prompt(&self.config, &ticket);
-        let initial_prompt = apply_prompt_wrapping(initial_prompt, &options.launch_options);
-        let mut full_prompt = if get_template_prompt(&ticket.ticket_type).is_some() {
-            let interpolator = PromptInterpolator::new();
-            match interpolator.build_launch_prompt(&self.config, &ticket, &working_dir_str) {
-                Ok(prompt) => prompt,
-                Err(e) => {
-                    tracing::warn!(
-                        error = %e,
-                        ticket = %ticket.id,
-                        "Failed to build interpolated prompt, falling back to initial prompt"
-                    );
-                    initial_prompt
-                }
-            }
-        } else if let Some(agent_prompt) = get_agent_prompt(&ticket.ticket_type) {
-            let ticket_path = format!("../.tickets/in-progress/{}", ticket.filename);
-            let message = format!(
-                "use the {} agent to implement the ticket at {}",
-                ticket.ticket_type.to_lowercase(),
-                ticket_path
-            );
-            format!("{agent_prompt}\n---\n{message}")
-        } else {
-            initial_prompt
-        };
+        let initial_prompt = apply_prompt_wrapping(generate_prompt(&self.config, &ticket), &options.launch_options);
+        let mut full_prompt = build_full_prompt(&self.config, &ticket, &working_dir_str, &initial_prompt);
 
         // Append retry reason if provided
         if let Some(ref retry_reason) = options.retry_reason {

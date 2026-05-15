@@ -12,15 +12,13 @@ use crate::agents::tmux::sanitize_session_name;
 use crate::config::{CmuxPlacementPolicy, Config};
 use crate::queue::Ticket;
 
-use super::interpolation::PromptInterpolator;
 use super::llm_command::{
     apply_yolo_flags, build_docker_command, build_llm_command_with_permissions_for_tool,
     get_default_model,
 };
 use super::options::{LaunchOptions, RelaunchOptions};
 use super::prompt::{
-    generate_session_uuid, get_agent_prompt, get_template_prompt, write_command_file,
-    write_prompt_file,
+    build_full_prompt, generate_session_uuid, write_command_file, write_prompt_file,
 };
 use super::SESSION_PREFIX;
 
@@ -361,38 +359,6 @@ pub fn launch_in_cmux_with_relaunch_options(
     })
 }
 
-/// Build the full prompt from template, agent prompt, or initial prompt
-fn build_full_prompt(
-    config: &Config,
-    ticket: &Ticket,
-    project_path: &str,
-    initial_prompt: &str,
-) -> String {
-    if get_template_prompt(&ticket.ticket_type).is_some() {
-        let interpolator = PromptInterpolator::new();
-        match interpolator.build_launch_prompt(config, ticket, project_path) {
-            Ok(prompt) => prompt,
-            Err(e) => {
-                tracing::warn!(
-                    error = %e,
-                    ticket = %ticket.id,
-                    "Failed to build interpolated prompt, falling back to initial prompt"
-                );
-                initial_prompt.to_string()
-            }
-        }
-    } else if let Some(agent_prompt) = get_agent_prompt(&ticket.ticket_type) {
-        let ticket_path = format!("../.tickets/in-progress/{}", ticket.filename);
-        let message = format!(
-            "use the {} agent to implement the ticket at {}",
-            ticket.ticket_type.to_lowercase(),
-            ticket_path
-        );
-        format!("{agent_prompt}\n---\n{message}")
-    } else {
-        initial_prompt.to_string()
-    }
-}
 
 #[cfg(test)]
 mod tests {
